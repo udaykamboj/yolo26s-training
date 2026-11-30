@@ -34,9 +34,10 @@ changed because none were present.
 
 Dataset copies are necessary to protect originals from Ultralytics' automatic
 cache writes and possible image repairs. They live only under `processed Data/`.
-Rerunning validation before compatibility normalization reused all copies with
-zero additional files copied. The normalization pass adjusted 15 copied files;
-the test suite verifies that compatible JPEG/label copies are reused unchanged.
+The normalization pass adjusted 15 copied files. The final full GPU preflight
+then reused every processed copy with zero additional files copied, including
+the repaired JPEGs and normalized labels. A final SHA256 comparison confirmed
+all 6,077 original source files were still unchanged after that processing.
 The release content fingerprint also detects incomplete or changed uploads.
 
 ## File-by-file change inventory
@@ -101,6 +102,10 @@ The release content fingerprint also detects incomplete or changed uploads.
   mismatch in test fixtures. Canonicalizing the fixture root fixed it; runtime
   project roots were already canonicalized. The workflow uses current official
   action versions and runs without downloading the real dataset or GPU wheels.
+- [GitHub Windows CI passed all 16 tests](https://github.com/udaykamboj/yolo26s-training/actions/runs/46355645102)
+  for the final implementation commit deab0ab. No GPU training runs in CI.
+- The public GitHub tree was verified against every local Git blob: all 6,100
+  source/code files matched, including all 6,077 original dataset files.
 
 ## Remaining limits and unverified scenarios
 
