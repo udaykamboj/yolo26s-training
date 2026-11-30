@@ -1,0 +1,46 @@
+{
+  "paths": {
+    "processed": "processed Data",
+    "cache": ".cache",
+    "runtime": ".runtime",
+    "models": "models",
+    "runs": "runs/detect"
+  },
+  "dependencies": {
+    "torch": "2.6.0",
+    "torchvision": "0.21.0",
+    "ultralytics": "8.4.0"
+  },
+  "dataset": {
+    "source": null,
+    "download": {
+      "url": null,
+      "sha256": null,
+      "size": null
+    },
+    "expected_names": ["fuel"],
+    "expected_images": 3038,
+    "expected_content_sha256": "b9564d518591db71de4a2efca261b08d64fdd06545145de8d3ff46c83167d399",
+    "external_roots": [],
+    "search_depth": 5,
+    "search_limit": 15000,
+    "split_seed": 26,
+    "train_fraction": 0.8,
+    "val_fraction": 0.1,
+    "max_archive_bytes": 21474836480
+  },
+  "model": {
+    "name": "yolo26s.pt",
+    "release": "v8.4.0",
+    "sha256": "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b",
+    "size": 20422725,
+    "external_roots": []
+  },
+  "training": {
+    "epochs": 100,
+    "imgsz": 640,
+    "batch": -1,
+    "workers": null,
+    "name": "fuel-yolo26s"
+  }
+}

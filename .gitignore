@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+fuel-yolo-dataset/
+fuel-yolo-dataset.zip
+runs/
+*.pt
+.runtime/
+.cache/
+processed Data/
+models/

@@ -1,0 +1,7 @@
+# Top-level compatibility profile; the launcher selects official CPU/CUDA wheel builds.
+ultralytics==8.4.0
+torch==2.6.0
+torchvision==0.21.0
+PyYAML>=6.0.2,<7
+Pillow>=11,<12
+numpy>=1.26,<3
