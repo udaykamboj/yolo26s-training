@@ -3,14 +3,16 @@ import hashlib
 import importlib.util
 import io
 import json
+import ssl
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
-from portability import datasets, downloads, hardware, models, environment
+from portability import datasets, downloads, hardware, models, environment, network
 from portability.config import read_config, paths
 
 
@@ -147,6 +149,43 @@ class PortableTests(unittest.TestCase):
         with patch('urllib.request.urlopen', side_effect=responses):
             self.assertEqual(hardware.select_channel(info, '2.6.0', self.root), 'cu126')
         self.assertEqual(hardware.select_channel({}, '2.6.0', self.root), 'cpu')
+
+    def test_legacy_and_umd_cuda_driver_version_labels(self):
+        self.assertEqual(hardware.cuda_driver_version('CUDA Version: 12.9'), '12.9')
+        self.assertEqual(hardware.cuda_driver_version('KMD Version: 610.88 CUDA UMD Version: 13.3'), '13.3')
+        self.assertIsNone(hardware.cuda_driver_version('CUDA Version: N/A'))
+
+    def test_inventory_handles_umd_driver_output(self):
+        def run(args, timeout=30):
+            if args[0] == 'powershell.exe':
+                return SimpleNamespace(returncode=0, stdout='[{"Name":"NVIDIA adapter"}]', stderr='')
+            if any('--query-gpu=' in arg for arg in args):
+                return SimpleNamespace(returncode=0, stdout='0, GPU-test, NVIDIA adapter, 12282, 9000, 610.88, 8.9\n', stderr='')
+            return SimpleNamespace(returncode=0, stdout='NVIDIA-SMI 610.88 KMD Version: 610.88 CUDA UMD Version: 13.3', stderr='')
+        with patch('portability.hardware.shutil.which', return_value='nvidia-smi'), patch('portability.hardware.command', side_effect=run):
+            result = hardware.inventory()
+        self.assertEqual(result['driver_cuda_max'], '13.3')
+        self.assertEqual(len(result['nvidia']), 1)
+
+    def test_tls_keeps_certificate_and_hostname_verification(self):
+        context = network.tls_context()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        self.assertGreaterEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+
+    def test_certificate_failure_does_not_misdiagnose_gpu_as_cpu(self):
+        error = urllib.error.URLError(ssl.SSLCertVerificationError('CERTIFICATE_VERIFY_FAILED'))
+        info = {'nvidia': [{'index': '0'}], 'driver_cuda_max': '13.3'}
+        with patch('urllib.request.urlopen', side_effect=error):
+            with self.assertRaisesRegex(RuntimeError, 'not a GPU incompatibility'):
+                hardware.select_channel(info, '2.6.0', self.root)
+
+    def test_cached_cuda_evidence_can_be_reused_offline(self):
+        (self.root / 'cuda-channels.json').write_text(json.dumps(['cu126']))
+        (self.root / 'cu126-torch-2.6.0-windows.json').write_text('{"supported":true}')
+        info = {'nvidia': [{'index': '0'}], 'driver_cuda_max': '13.3'}
+        with patch('urllib.request.urlopen', side_effect=OSError('offline')):
+            self.assertEqual(hardware.select_channel(info, '2.6.0', self.root), 'cu126')
 
     def test_environment_reuses_and_rebuilds_after_move(self):
         (self.root / 'requirements.txt').write_text('torch==2.6.0\n')

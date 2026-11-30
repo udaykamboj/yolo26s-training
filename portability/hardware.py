@@ -7,7 +7,13 @@ import platform
 import re
 import shutil
 import subprocess
-import urllib.request
+from .network import urlopen, network_error
+
+
+def cuda_driver_version(summary):
+    """NVIDIA-SMI may label this CUDA Version or CUDA UMD Version."""
+    match = re.search(r'CUDA\s+(?:UMD\s+)?Version\s*:\s*([\d.]+)', summary, re.I)
+    return match.group(1) if match else None
 
 
 def command(args, timeout=30):
@@ -38,9 +44,11 @@ def inventory():
                 fields = ('index', 'uuid', 'name', 'vram_mib', 'free_mib', 'driver', 'compute_capability')
                 info['nvidia'] = [dict(zip(fields, [v.strip() for v in row])) for row in csv.reader(io.StringIO(result.stdout))]
             summary = command([smi])
-            match = re.search(r'CUDA Version:\s*([\d.]+)', summary.stdout)
-            if match:
-                info['driver_cuda_max'] = match.group(1)
+            version = cuda_driver_version(summary.stdout)
+            if version:
+                info['driver_cuda_max'] = version
+            else:
+                info['nvidia_error'] = 'NVIDIA-SMI did not report a CUDA driver API version'
         except (OSError, subprocess.TimeoutExpired) as exc:
             info['nvidia_error'] = str(exc)
     return info
@@ -52,28 +60,38 @@ def select_channel(info, torch_version, cache):
         return 'cpu'
     cached = cache / 'cuda-channels.json'
     try:
-        with urllib.request.urlopen('https://download.pytorch.org/whl/', timeout=30) as response:
+        with urlopen('https://download.pytorch.org/whl/', timeout=30) as response:
             channels = set(re.findall(r'href=[\"\'](?:[^\"\']*/)?(cu\d+)/[\"\']', response.read().decode()))
         write_json(cached, sorted(channels))
-    except Exception:
-        channels = json.loads(cached.read_text(encoding='utf-8')) if cached.exists() else []
+    except Exception as exc:
+        if not cached.exists():
+            raise RuntimeError('NVIDIA GPU detected, but CUDA wheel discovery could not connect to the official index: '
+                               f'{network_error(exc)}. Retry startup. This is not a GPU incompatibility.') from exc
+        print(f'CUDA index unavailable; using cached official channels: {network_error(exc)}', flush=True)
+        channels = json.loads(cached.read_text(encoding='utf-8'))
     major, minor = map(int, info['driver_cuda_max'].split('.')[:2])
     maximum = major * 10 + minor
+    unverified = []
     for channel in sorted(channels, key=lambda s: int(s[2:]), reverse=True):
         if int(channel[2:]) > maximum:
             continue
         marker = cache / f'{channel}-torch-{torch_version}-windows.json'
         try:
-            with urllib.request.urlopen(f'https://download.pytorch.org/whl/{channel}/torch/', timeout=30) as response:
+            with urlopen(f'https://download.pytorch.org/whl/{channel}/torch/', timeout=30) as response:
                 html = response.read().decode()
             # Exact pinned release, Python ABI, OS and architecture must all match.
             pattern = rf'torch-{re.escape(torch_version)}(?:%2B|\+){channel}-cp312-cp312-win_amd64\.whl'
             supported = re.search(pattern, html, re.I) is not None
             write_json(marker, {'supported': supported})
-        except Exception:
+        except Exception as exc:
             supported = json.loads(marker.read_text(encoding='utf-8'))['supported'] if marker.exists() else False
+            if not marker.exists():
+                unverified.append(f'{channel}: {network_error(exc)}')
         if supported:
             return channel
+    if unverified:
+        raise RuntimeError('CUDA wheels could not be verified due to network errors; CPU was not selected as a hardware diagnosis. '
+                           'Retry startup. ' + '; '.join(unverified[:3]))
     print('No compatible official CUDA wheel index found; selecting CPU.', flush=True)
     return 'cpu'
 

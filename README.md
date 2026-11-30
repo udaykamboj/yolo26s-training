@@ -142,7 +142,8 @@ triggers an attempt to install Microsoft's signed C++ redistributable without
 explicit elevation; Windows policy can still block it.
 
 All Windows display adapters are inventoried. NVIDIA queries report driver,
-VRAM and compute capability where available. Windows AdapterRAM can truncate
+VRAM and compute capability where available. Driver capability parsing accepts
+both `CUDA Version` and `CUDA UMD Version` labels. Windows AdapterRAM can truncate
 large VRAM values; NVIDIA's query is authoritative for NVIDIA devices.
 CUDA channels are discovered from official PyTorch indexes and filtered by
 driver capability and exact pinned Python/Windows wheel availability.
@@ -159,8 +160,11 @@ by pip. Windows ARM64, 32-bit Windows and non-Windows managed setup are not
 currently supported. First setup can download several GB and use considerably
 more disk space if both CPU and CUDA runtimes are retained.
 
-Weights use published SHA256/size verification, atomic replacement, retries
-and HTTP range resumption. Matching verified weights are reused. Cached
+Weights use published SHA256/size verification, atomic replacement, retries,
+HTTP range resumption and verified HTTPS using the native Windows certificate store. This also applies
+to CUDA index discovery and third-party resource downloads. Certificate and
+hostname verification remain enabled; no insecure download option is used.
+Matching verified weights are reused. Cached
 wheelhouses allow offline environment rebuilding after a successful setup.
 Keep caches if offline portability matters.
 

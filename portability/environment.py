@@ -46,6 +46,7 @@ def execute(args, log, env=None):
         for line in proc.stdout:
             print(line, end='', flush=True)
             output.write(line)
+            output.flush()
         code = proc.wait()
     if code:
         raise RuntimeError(f'Command failed (exit {code}). Full log: {log}')

@@ -110,6 +110,8 @@ def worker(args, config, p):
 def main(argv=None):
     args, config = parse(argv)
     p = configure_process(config)
+    from portability.network import configure_https
+    configure_https()
     if args.test:
         import unittest
         suite = unittest.defaultTestLoader.discover(str(ROOT / 'tests'))

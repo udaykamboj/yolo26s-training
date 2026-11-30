@@ -55,6 +55,7 @@ The release content fingerprint also detects incomplete or changed uploads.
 | portability/datasets.py | Validates source classes/images/HBB labels, resolves YAML/manifests/splits, discovers external data by content, handles safe ZIP staging, deterministic splits and reusable protected dataset copies. |
 | portability/models.py | Finds the exact requested checkpoint; official pretrained model lookup/download without silently selecting another model. |
 | portability/downloads.py | Atomic HTTPS resource downloads with SHA256/size checks, range resumption, retry, complete-partial recovery and verified cache reuse. |
+| portability/network.py | Native Windows HTTPS trust using pip's bundled truststore, including missing-intermediate-chain handling; keeps certificate/hostname validation enabled without an extra package installation. |
 | portability/locking.py | Prevents concurrent launchers from rebuilding the same runtime/dataset cache. |
 | portability/runtime_probe.py | Verifies managed Python version, architecture and bootstrap standard-library modules without fragile inline shell quoting. |
 | train.py | Retains training behavior through managed startup, portable outputs, automatic worker/batch defaults and selected device; adds validation/prediction entry paths and disables extra AMP model downloads. |
@@ -103,11 +104,33 @@ The release content fingerprint also detects incomplete or changed uploads.
   project roots were already canonicalized. The workflow uses current official
   action versions and runs without downloading the real dataset or GPU wheels.
 - [GitHub Windows CI passed all 16 tests](https://github.com/udaykamboj/yolo26s-training/actions/runs/46355645102)
-  for the final implementation commit deab0ab. No GPU training runs in CI.
+  for the initial portability implementation commit deab0ab. No GPU training runs in CI.
 - The public GitHub tree was verified against every local Git blob: all 6,100
   source/code files matched, including all 6,077 original dataset files.
 
 ## Remaining limits and unverified scenarios
+
+### Follow-up from the destination RTX 4070
+
+The friend's NVIDIA-SMI output used `CUDA UMD Version: 13.3`. The initial
+detector only matched `CUDA Version`, incorrectly selecting a CPU environment.
+Both label formats are now recognized and covered by regression tests; GPU
+models and CUDA runtime versions remain dynamically selected.
+
+The destination also reported CERTIFICATE_VERIFY_FAILED while downloading the
+official weights. Project downloads and application-level third-party HTTPS
+now use native Windows trust through the truststore already bundled with pip
+and ensurepip. The base private NuGet Python, with site packages disabled,
+successfully reached the official PyTorch index and redirected model URL using
+that path. Certificate and hostname checks remain mandatory. CUDA discovery
+network failures now produce a network diagnostic rather than treating an
+unverified index as evidence of GPU incompatibility. Installation logs flush
+after every line. All 21 local tests pass, including both driver-output formats,
+verified TLS settings, offline cached CUDA evidence and certificate-error
+classification. The destination must rerun startup to verify its own trust
+chain and GPU execution; the friend's GPU has not been remotely controlled.
+
+### Platform and runtime limits
 
 No second physical PC or RTX 4070 was available. Its real driver, disk/network
 policies and training run remain to be verified on the destination. The launcher

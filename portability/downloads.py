@@ -5,6 +5,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from .network import urlopen, network_error
+
 
 def digest(path):
     h = hashlib.sha256()
@@ -16,7 +18,7 @@ def digest(path):
 
 def fetch_json(url):
     req = urllib.request.Request(url, headers={'User-Agent': 'portable-yolo-training/1'})
-    with urllib.request.urlopen(req, timeout=45) as response:
+    with urlopen(req, timeout=45) as response:
         return json.load(response)
 
 
@@ -38,7 +40,7 @@ def download(url, target, sha256, size=None, retries=3):
             req = urllib.request.Request(url, headers={'User-Agent': 'portable-yolo-training/1',
                                                        'Range': f'bytes={offset}-'})
             print(f'Downloading {target.name}, attempt {attempt}/{retries}, resuming at {offset:,} bytes', flush=True)
-            with urllib.request.urlopen(req, timeout=90) as response:
+            with urlopen(req, timeout=90) as response:
                 resumed = response.status == 206 and response.headers.get('Content-Range', '').startswith(f'bytes {offset}-')
                 with part.open('ab' if resumed else 'wb') as out:
                     last = time.monotonic()
@@ -59,4 +61,4 @@ def download(url, target, sha256, size=None, retries=3):
                 part.unlink()
             if attempt < retries:
                 time.sleep(attempt)
-    raise RuntimeError(f'Cannot download {target.name}: {error}. Connect to the internet and retry; partial downloads are retained.')
+    raise RuntimeError(f'Cannot download {target.name}: {network_error(error)}. Retry startup; partial downloads are retained.')
