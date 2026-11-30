@@ -16,6 +16,14 @@ Every source file's SHA256 was recorded before processing and checked again
 after GPU/data validation: all 6,077 were unchanged, with no extra source files.
 Original HBB annotations were used without conversion, resizing or re-export.
 
+The subsequent full Ultralytics reader check identified 11 JPEGs needing its
+standard Pillow repair and 5 exact duplicate HBB rows across 4 label files.
+Those changes are applied only to processed copies and recorded with source
+and processed hashes in compatibility.json/manifest.json. All 3,038 images
+remain; the effective annotation count is 41,508. Original annotations, class
+names and split membership remain intact. Cached repaired/normalized copies
+are verified and reused rather than repeatedly regenerated.
+
 The generated split is train=2,884, val=56, test=98. Grouping recognized frame
 sequences and identical images creates 496 independent filename/content groups;
 there are 464 byte-identical image duplicates, all retained. Groups are hashed
@@ -26,7 +34,9 @@ changed because none were present.
 
 Dataset copies are necessary to protect originals from Ultralytics' automatic
 cache writes and possible image repairs. They live only under `processed Data/`.
-Rerunning validation reused all copies with zero additional files copied.
+Rerunning validation before compatibility normalization reused all copies with
+zero additional files copied. The normalization pass adjusted 15 copied files;
+the test suite verifies that compatible JPEG/label copies are reused unchanged.
 The release content fingerprint also detects incomplete or changed uploads.
 
 ## File-by-file change inventory
@@ -68,7 +78,9 @@ The release content fingerprint also detects incomplete or changed uploads.
   its CUDA convolution, backward pass, NMS and YOLO26s inference passed.
 - An explicit CPU environment passed model inference as a fallback check.
 - `Start.cmd -Check` passed with the CUDA runtime, all 3,038 real pairs,
-  verified pretrained weights and actual YOLO validation-sample loading.
+  verified pretrained weights and YOLO reading every train/val/test example,
+  with exact expected image and normalized annotation counts. It loads one
+  sample from each split without an optimizer update or training epoch.
 - Default included data passed the release fingerprint and original-file hash
   comparison. Processed data was reused without extra copies.
 - A clean launcher copy in a directory containing spaces, `&` and non-ASCII text
@@ -85,6 +97,10 @@ The release content fingerprint also detects incomplete or changed uploads.
 - The final local suite passed all 16 tests with no skips in the managed ML
   environment. A separately relocated model/dataset preflight uses a synthetic
   12-image fixture, preserving the original source data.
+- The first GitHub Windows CI run exposed a short-name temporary-directory
+  mismatch in test fixtures. Canonicalizing the fixture root fixed it; runtime
+  project roots were already canonicalized. The workflow uses current official
+  action versions and runs without downloading the real dataset or GPU wheels.
 
 ## Remaining limits and unverified scenarios
 

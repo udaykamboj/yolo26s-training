@@ -20,7 +20,7 @@ HAS_DATA_LIBRARIES = bool(importlib.util.find_spec('PIL') and importlib.util.fin
 class PortableTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='portable test & unicode-é ')
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.config = copy.deepcopy(read_config())
         self.config['paths'] = {key: str(self.root / value) for key, value in self.config['paths'].items()}
         self.root_patch = patch('portability.config.ROOT', self.root)
@@ -180,10 +180,14 @@ class PortableTests(unittest.TestCase):
         source.mkdir()
         (source / 'classes.txt').write_text('fuel\n')
         for i in range(12):
-            image = source / f'independent_{i}' / f'photo{i}.png'
+            image = source / f'independent_{i}' / f'photo{i}{".jpg" if i == 0 else ".png"}'
             image.parent.mkdir()
             Image.new('RGB', (16, 16), (i, 50, 100)).save(image)
-            image.with_suffix('.txt').write_text('0 0.5 0.5 0.2 0.2\n')
+            if i == 0:
+                image.write_bytes(image.read_bytes() + b'trailing bytes after JPEG end marker')
+                image.with_suffix('.txt').write_bytes(b'\xef\xbb\xbf0 0.5 0.5 0.2 0.2\n0 0.5 0.5 0.2 0.2\n')
+            else:
+                image.with_suffix('.txt').write_text('0 0.5 0.5 0.2 0.2\n')
         before = {str(p.relative_to(source)): downloads.digest(p) for p in source.rglob('*') if p.is_file()}
         with patch('portability.datasets.ROOT', self.root):
             with self.assertRaisesRegex(ValueError, 'incomplete or changed'):
@@ -192,6 +196,10 @@ class PortableTests(unittest.TestCase):
             self.assertTrue(yaml.is_file())
             self.assertEqual(report['images'], 12)
             self.assertEqual(report['files_copied_this_run'], 24)
+            self.assertEqual(report['boxes'], 13)
+            self.assertEqual(report['training_boxes'], 12)
+            self.assertEqual(report['duplicate_rows_removed_from_copies'], 1)
+            self.assertEqual(report['jpeg_copies_repaired'], 1)
             _, reused = datasets.prepare(self.config, str(source))
             self.assertEqual(reused['files_copied_this_run'], 0)
         after = {str(p.relative_to(source)): downloads.digest(p) for p in source.rglob('*') if p.is_file()}

@@ -81,10 +81,20 @@ def worker(args, config, p):
     dataset_info = check_det_dataset(str(data), autodownload=False)
     cfg = get_cfg(overrides={'imgsz': 64, 'batch': 1, 'workers': 0, 'cache': False,
                              'fraction': 1.0, 'task': 'detect'})
-    dataset = build_yolo_dataset(cfg, dataset_info['val'], batch=1, data=dataset_info, mode='val')
-    sample = dataset[0]
-    if sample['img'].numel() == 0:
-        raise RuntimeError('YOLO dataset reader returned an empty image')
+    reader_report = {}
+    for split, expected_count in report['splits'].items():
+        dataset = build_yolo_dataset(cfg, dataset_info[split], batch=1, data=dataset_info, mode='val')
+        if len(dataset) != expected_count:
+            raise RuntimeError(f'YOLO rejected examples from {split}: expected {expected_count}, loaded {len(dataset)}. '
+                               'Inspect the processed-copy validation log; no source files were modified.')
+        sample = dataset[0]
+        if sample['img'].numel() == 0:
+            raise RuntimeError(f'YOLO dataset reader returned an empty {split} image')
+        reader_report[split] = {'images': len(dataset), 'boxes': sum(len(label['cls']) for label in dataset.labels)}
+    if sum(v['boxes'] for v in reader_report.values()) != report['training_boxes']:
+        raise RuntimeError('YOLO annotation counts differ from the original HBB rows (for example duplicate boxes). '
+                           'Review the processed copies before training; no annotations were silently discarded.')
+    write_json(data.parent / 'ultralytics-validation.json', reader_report)
     write_json(p['runtime'] / 'resolved.json', {'project': str(ROOT), 'dataset': str(data),
                'model': str(weights), 'model_sha256': __import__('portability.downloads', fromlist=['digest']).digest(weights),
                'device': device, 'channel': args.channel, 'dataset_images': report['images'], 'splits': report['splits']})

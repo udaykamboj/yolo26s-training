@@ -46,10 +46,16 @@ no original dataset YAML files, archives or train/validation/test splits.
 No re-export or HBB conversion is performed. Existing annotations are retained.
 
 All dataset-derived files go to **`processed Data/`**, following the final
-source-data instruction. Byte-for-byte image and label copies prevent
-Ultralytics caches or image repairs from reaching the originals. Matching
-copies are reused. Missing/altered copies are restored. No source images or
-annotations are dropped, renamed or edited.
+source-data instruction. Protected image/label copies prevent Ultralytics caches
+or repairs from reaching the originals. Compatibility checks found **11 JPEGs
+requiring repair and 5 duplicate annotation rows across 4 label files**. Only
+the copies are adjusted: JPEGs use Ultralytics' Pillow repair operation, and
+identical float32 HBB rows retain their first occurrence. This leaves **41,508
+effective training boxes** from 41,513 original rows. All 3,038 images, class
+names and split membership are retained. Detailed changes and both source/copy
+hashes are recorded in `compatibility.json` and `manifest.json`.
+Matching processed copies, including repairs, are reused. Missing/altered copies
+are restored. No source images or annotations are dropped, renamed or edited.
 
 For these unsplit inputs, deterministic splits keep recognized video sequences
 and byte-identical images together. Filename grouping is a heuristic, not a

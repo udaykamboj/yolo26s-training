@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -284,6 +285,25 @@ def validate_label(path, classes):
     return count
 
 
+def compatible_label(path):
+    """Retain first occurrences; YOLO compares rows at float32 precision."""
+    raw = path.read_bytes()
+    seen, lines, removed = set(), [], 0
+    for line in raw.decode('utf-8-sig').splitlines():
+        if not line.strip():
+            continue
+        values = [float(v) for v in line.split()]
+        key = struct.pack('5f', *(0.0 if v == 0 else v for v in values))
+        if key in seen:
+            removed += 1
+        else:
+            seen.add(key)
+            lines.append(line)
+    bom = raw.startswith(b'\xef\xbb\xbf')
+    content = ('\n'.join(lines) + ('\n' if lines else '')).encode('utf-8') if removed or bom else raw
+    return content, removed, bom
+
+
 def group_key(image, source):
     relative = image.relative_to(source) if source in image.parents else image
     # Roboflow exports prepend randomized IDs. Remove those before grouping video frames.
@@ -378,19 +398,29 @@ def prepare(config, requested=None):
             raise ValueError(f'Dataset is incomplete or changed: expected {config["dataset"]["expected_images"]} images, found {len(entries)}. '
                              'Check that the entire data/ folder was cloned. For an intentional replacement, use --data explicitly.')
     print(f'Validating {len(entries):,} images and HBB labels from {source} (read-only)...', flush=True)
-    hashes, records = [], []
+    hashes, records, compatible_labels = [], [], []
     errors = []
     for index, (image, label, split) in enumerate(entries):
         try:
             count = validate_label(label, len(names))
+            normalized_label, duplicate_rows, bom = compatible_label(label)
             with Image.open(image) as im:
                 if min(im.size) < 10:
                     raise ValueError('Image dimension is smaller than 10 pixels')
                 im.verify()
+                is_jpeg = im.format in ('JPEG', 'JPG')
+            needs_jpeg_repair = False
+            if is_jpeg:
+                with image.open('rb') as image_bytes:
+                    image_bytes.seek(-2, 2)
+                    needs_jpeg_repair = image_bytes.read() != b'\xff\xd9'
             image_hash, label_hash = digest(image), digest(label)
             relative = image.relative_to(source_root).as_posix() if source_root in image.parents else image.as_posix()
             hashes.append(image_hash)
-            records.append({'image': relative, 'image_sha256': image_hash, 'label_sha256': label_hash, 'boxes': count})
+            compatible_labels.append(normalized_label)
+            records.append({'image': relative, 'image_sha256': image_hash, 'label_sha256': label_hash, 'boxes': count,
+                            'training_boxes': count - duplicate_rows, 'duplicate_rows_removed': duplicate_rows,
+                            'label_bom_removed': bom, 'jpeg_repaired': needs_jpeg_repair})
         except (ValueError, OSError) as exc:
             errors.append(str(exc))
         if (index + 1) % 500 == 0:
@@ -414,8 +444,14 @@ def prepare(config, requested=None):
         if hashes[i] in seen_hashes and seen_hashes[hashes[i]] != split:
             raise ValueError('Identical images appear across existing splits. Supply a corrected copy; original splits were not modified.')
         seen_hashes[hashes[i]] = split
-    identity = hashlib.sha256(json.dumps({'records': records, 'names': names}, sort_keys=True).encode()).hexdigest()
+    # The source identity excludes derived compatibility metadata, avoiding duplicate datasets.
+    identity_records = [{k: r[k] for k in ('image', 'image_sha256', 'label_sha256', 'boxes', 'split')} for r in records]
+    identity = hashlib.sha256(json.dumps({'records': identity_records, 'names': names}, sort_keys=True).encode()).hexdigest()
     output = p['processed'] / 'datasets' / identity[:20]
+    previous = {}
+    previous_manifest = output / 'manifest.json'
+    if previous_manifest.is_file():
+        previous = {r['image']: r for r in json.loads(previous_manifest.read_text(encoding='utf-8'))['files']}
     manifests = defaultdict(list)
     copied = 0
     for i, (image, label, split) in enumerate(entries):
@@ -423,15 +459,31 @@ def prepare(config, requested=None):
         key = hashlib.sha256(records[i]['image'].encode()).hexdigest()[:20] + '_' + image.name
         image_out = output / 'images' / split / key
         label_out = output / 'labels' / split / Path(key).with_suffix('.txt')
-        for original, target, expected in ((image, image_out, hashes[i]), (label, label_out, records[i]['label_sha256'])):
+        record = records[i]
+        prior = previous.get(record['image'], {})
+        for kind, original, target, expected in (('image', image, image_out, hashes[i]), ('label', label, label_out, record['label_sha256'])):
             target.parent.mkdir(parents=True, exist_ok=True)
-            if not target.is_file() or digest(target) != expected:
+            normalization = record['jpeg_repaired'] if kind == 'image' else (record['duplicate_rows_removed'] or record['label_bom_removed'])
+            prior_valid = prior.get('compatibility_version') == 1 and prior.get('image_sha256') == record['image_sha256'] and prior.get('label_sha256') == record['label_sha256']
+            processed_expected = prior.get(f'processed_{kind}_sha256') if prior_valid else (None if normalization else expected)
+            current_digest = digest(target) if target.is_file() else None
+            if not current_digest or not processed_expected or current_digest != processed_expected:
                 temp = target.with_suffix(target.suffix + '.part')
-                shutil.copyfile(original, temp)
-                if digest(temp) != expected:
-                    raise ValueError(f'Source changed during copying: {original}; retry validation')
+                if kind == 'label' and normalization:
+                    temp.write_bytes(compatible_labels[i])
+                elif kind == 'image' and normalization:
+                    from PIL import ImageOps
+                    with Image.open(original) as im:
+                        ImageOps.exif_transpose(im).save(temp, format='JPEG', subsampling=0, quality=100)
+                else:
+                    shutil.copyfile(original, temp)
+                    if digest(temp) != expected:
+                        raise ValueError(f'Source changed during copying: {original}; retry validation')
+                current_digest = digest(temp)
                 temp.replace(target)
                 copied += 1
+            record[f'processed_{kind}_sha256'] = current_digest
+        record['compatibility_version'] = 1
         manifests[split].append(image_out)
     dataset_yaml = output / 'data.yaml'
     data = {'path': str(output), 'names': dict(enumerate(names))}
@@ -441,10 +493,21 @@ def prepare(config, requested=None):
     report = {'source': str(source), 'dataset_sha256': identity, 'images': len(entries),
               'source_content_sha256': content_hash,
               'boxes': sum(r['boxes'] for r in records), 'classes': names,
+              'training_boxes': sum(r['training_boxes'] for r in records),
+              'duplicate_rows_removed_from_copies': sum(r['duplicate_rows_removed'] for r in records),
+              'jpeg_copies_repaired': sum(r['jpeg_repaired'] for r in records),
               'splits': {s: len(v) for s, v in manifests.items()}, 'split_policy': split_note,
               'independent_groups': group_count, 'duplicate_images': len(hashes) - len(set(hashes)),
               'files_copied_this_run': copied, 'files': records}
     write_json(output / 'manifest.json', report)
+    changes = [r for r in records if r['duplicate_rows_removed'] or r['label_bom_removed'] or r['jpeg_repaired']]
+    write_json(output / 'compatibility.json', {'source_modified': False, 'files': changes,
+               'note': 'Exact duplicate HBB rows and UTF-8 BOMs are removed only from copies to match YOLO parsing; JPEG repairs use the same Pillow operation as Ultralytics.'})
     write_json(p['runtime'] / 'dataset.json', {'source': str(source), 'yaml': str(dataset_yaml), 'identity': identity})
+    if changes:
+        print(f'Using documented compatibility adjustments in processed copies only: '
+              f'{report["jpeg_copies_repaired"]} JPEG repairs, '
+              f'{report["duplicate_rows_removed_from_copies"]} exact duplicate annotation rows removed. '
+              f'See {output / "compatibility.json"}.', flush=True)
     print(f'Dataset ready: {report["splits"]}; {copied} files copied; originals unchanged.', flush=True)
     return dataset_yaml, report
